@@ -45,7 +45,7 @@ Resources:
       Handler: testapp.wsgi.lambda_handler
       MemorySize: 128
       Role: !Ref LambdaIAMRoleArn
-      Runtime: python3.14
+      Runtime: python3.15
       Timeout: 20
 
   # Function URL
