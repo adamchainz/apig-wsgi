@@ -36,6 +36,7 @@ def make_lambda_handler(
     wsgi_app: WSGIApplication,
     binary_support: bool | None = None,
     non_binary_content_type_prefixes: Iterable[str] | None = None,
+    script_name_from_stage: bool = False,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
     """
     Turn a WSGI app callable into a Lambda handler function suitable for
@@ -51,6 +52,10 @@ def make_lambda_handler(
         Tuple of content type prefixes which should be considered "Non-Binary" when
         `binary_support` is True. This prevents apig_wsgi from unexpectedly encoding
         non-binary responses as binary.
+    script_name_from_stage : bool
+        Whether to populate ``SCRIPT_NAME`` from the API Gateway stage on
+        default ``amazonaws.com`` URLs (v1) or non-``$default`` stage path
+        prefixes (v2). Defaults to ``False``.
     """
     if non_binary_content_type_prefixes is None:
         non_binary_prefixes_tuple = DEFAULT_NON_BINARY_CONTENT_TYPE_PREFIXES
@@ -73,6 +78,9 @@ def make_lambda_handler(
                 event,
                 context,
                 encode_query_params=(version == "1.0"),
+                script_name_from_stage=(
+                    script_name_from_stage if version == "1.0" else False
+                ),
             )
             if version == "1.0":
                 # Binary support defaults to 'off' on version 1
@@ -92,7 +100,11 @@ def make_lambda_handler(
                 multi_value_headers=environ["apig_wsgi.multi_value_headers"],
             )
         elif version == "2.0":
-            environ = get_environ_v2(event, context)
+            environ = get_environ_v2(
+                event,
+                context,
+                script_name_from_stage=script_name_from_stage,
+            )
             response = V2Response(
                 binary_support=True,
                 non_binary_content_type_prefixes=non_binary_prefixes_tuple,
@@ -107,7 +119,10 @@ def make_lambda_handler(
 
 
 def get_environ_v1(
-    event: dict[str, Any], context: Any, encode_query_params: bool
+    event: dict[str, Any],
+    context: Any,
+    encode_query_params: bool,
+    script_name_from_stage: bool = False,
 ) -> dict[str, Any]:
     body = get_body(event)
     environ: dict[str, Any] = {
@@ -177,13 +192,21 @@ def get_environ_v1(
 
     if "requestContext" in event:
         environ["apig_wsgi.request_context"] = event["requestContext"]
+    if script_name_from_stage:
+        stage = event.get("requestContext", {}).get("stage")
+        if stage and "amazonaws.com" in environ["SERVER_NAME"]:
+            environ["SCRIPT_NAME"] = f"/{stage}"
     environ["apig_wsgi.full_event"] = event
     environ["apig_wsgi.context"] = context
 
     return environ
 
 
-def get_environ_v2(event: dict[str, Any], context: Any) -> dict[str, Any]:
+def get_environ_v2(
+    event: dict[str, Any],
+    context: Any,
+    script_name_from_stage: bool = False,
+) -> dict[str, Any]:
     body = get_body(event)
     headers = event["headers"]
     http = event["requestContext"]["http"]
@@ -226,6 +249,15 @@ def get_environ_v2(event: dict[str, Any], context: Any) -> dict[str, Any]:
             continue
 
         environ["HTTP_" + key] = raw_value
+
+    if script_name_from_stage:
+        stage = event["requestContext"].get("stage")
+        if stage and stage != "$default":
+            prefix = f"/{stage}"
+            path_info = environ["PATH_INFO"]
+            if path_info == prefix or path_info.startswith(f"{prefix}/"):
+                environ["SCRIPT_NAME"] = prefix
+                environ["PATH_INFO"] = path_info[len(prefix) :]
 
     environ["apig_wsgi.request_context"] = event["requestContext"]
     environ["apig_wsgi.full_event"] = event
