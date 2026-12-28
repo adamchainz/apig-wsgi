@@ -1049,3 +1049,104 @@ class TestUnknownVersionEvents:
             simple_app.handler({"version": "distant-future"}, None)
 
         assert str(excinfo.value) == "Unknown version 'distant-future'"
+
+
+class TestScriptNameFromStage:
+    def test_v1_default_off(self, simple_app: App) -> None:
+        event = make_v1_event(
+            path="/todos",
+            headers={"Host": ["abc123.execute-api.us-east-1.amazonaws.com"]},
+            request_context={"stage": "dev"},
+        )
+
+        simple_app.handler(event, None)
+
+        assert simple_app.environ["SCRIPT_NAME"] == ""
+        assert simple_app.environ["PATH_INFO"] == "/todos"
+
+    def test_v1_enabled_amazonaws_host(self, simple_app: App) -> None:
+        handler = make_lambda_handler(simple_app, script_name_from_stage=True)
+        event = make_v1_event(
+            path="/todos",
+            headers={"Host": ["abc123.execute-api.us-east-1.amazonaws.com"]},
+            request_context={"stage": "dev"},
+        )
+
+        handler(event, None)
+
+        assert simple_app.environ["SCRIPT_NAME"] == "/dev"
+        assert simple_app.environ["PATH_INFO"] == "/todos"
+
+    def test_v1_enabled_custom_domain(self, simple_app: App) -> None:
+        handler = make_lambda_handler(simple_app, script_name_from_stage=True)
+        event = make_v1_event(
+            path="/todos",
+            headers={"Host": ["example.com"]},
+            request_context={"stage": "dev"},
+        )
+
+        handler(event, None)
+
+        assert simple_app.environ["SCRIPT_NAME"] == ""
+        assert simple_app.environ["PATH_INFO"] == "/todos"
+
+    def test_v1_enabled_missing_stage(self, simple_app: App) -> None:
+        handler = make_lambda_handler(simple_app, script_name_from_stage=True)
+        event = make_v1_event(
+            path="/todos",
+            headers={"Host": ["abc123.execute-api.us-east-1.amazonaws.com"]},
+            request_context={},
+        )
+
+        handler(event, None)
+
+        assert simple_app.environ["SCRIPT_NAME"] == ""
+        assert simple_app.environ["PATH_INFO"] == "/todos"
+
+    def test_alb_ignores_script_name_from_stage(self, simple_app: App) -> None:
+        handler = make_lambda_handler(simple_app, script_name_from_stage=True)
+        event = make_alb_event(
+            path="/todos",
+            headers={"Host": ["abc123.execute-api.us-east-1.amazonaws.com"]},
+        )
+        event["requestContext"]["stage"] = "dev"
+
+        handler(event, None)
+
+        assert simple_app.environ["SCRIPT_NAME"] == ""
+        assert simple_app.environ["PATH_INFO"] == "/todos"
+
+    def test_v2_default_off(self, simple_app: App) -> None:
+        event = make_v2_event(path="/dev/todos")
+        event["requestContext"]["stage"] = "dev"
+
+        simple_app.handler(event, None)
+
+        assert simple_app.environ["SCRIPT_NAME"] == ""
+        assert simple_app.environ["PATH_INFO"] == "/dev/todos"
+
+    @pytest.mark.parametrize(
+        ("stage", "raw_path", "expected_script_name", "expected_path_info"),
+        [
+            ("dev", "/dev/todos", "/dev", "/todos"),
+            ("dev", "/dev", "/dev", ""),
+            ("dev", "/developer", "", "/developer"),
+            ("$default", "/todos", "", "/todos"),
+        ],
+    )
+    def test_v2_enabled(
+        self,
+        simple_app: App,
+        stage: str,
+        raw_path: str,
+        expected_script_name: str,
+        expected_path_info: str,
+    ) -> None:
+        handler = make_lambda_handler(simple_app, script_name_from_stage=True)
+        event = make_v2_event(path=raw_path)
+        event["requestContext"]["stage"] = stage
+
+        handler(event, None)
+
+        assert simple_app.environ["SCRIPT_NAME"] == expected_script_name
+        assert simple_app.environ["PATH_INFO"] == expected_path_info

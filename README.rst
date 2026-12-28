@@ -64,8 +64,8 @@ Both “format version 1” and “format version 2” are supported (`documenta
 apig-wsgi will automatically detect the version in use.
 At time of writing, “format version 2” is used for Lambda Function URLs and API Gateway HTTP APIs.
 
-``make_lambda_handler(app, binary_support=None, non_binary_content_type_prefixes=None)``
-----------------------------------------------------------------------------------------
+``make_lambda_handler(app, binary_support=None, non_binary_content_type_prefixes=None, script_name_from_stage=False)``
+----------------------------------------------------------------------------------------------------------------------
 
 ``app`` should be a WSGI app, for example from Django's ``wsgi.py`` or Flask's ``Flask()`` object.
 
@@ -85,6 +85,11 @@ Depending on how you're deploying your lambda function, you may need extra confi
 Note that binary responses aren't sent if your response has no 'content-encoding' header and a 'content-type' header starting 'text/', 'application/json', or 'application/vnd.api+json'.
 This behaviour is to support sending larger text responses, since the base64 encoding would otherwise inflate the content length.
 To avoid base64 encoding other content types, set ``non_binary_content_type_prefixes`` to a list or tuple of content type prefixes of your choice, which replaces the default list.
+
+``script_name_from_stage`` defaults to ``False``. When set to ``True``:
+
+* On format version 1 (REST API), if the ``Host`` header contains ``amazonaws.com`` and ``requestContext.stage`` is present, ``SCRIPT_NAME`` is set to ``/<stage>`` while ``PATH_INFO`` is left unchanged.
+* On format version 2 (HTTP API), if ``requestContext.stage`` is set and is not ``$default``, and ``PATH_INFO`` equals ``/<stage>`` or starts with ``/<stage>/``, that prefix is moved from ``PATH_INFO`` to ``SCRIPT_NAME``.
 
 If the event from API Gateway contains the ``requestContext`` key, for example on format version 2 or from custom request authorizers, this will be available in the WSGI environ at the key ``apig_wsgi.request_context``.
 
